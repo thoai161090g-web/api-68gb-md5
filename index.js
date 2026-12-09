@@ -11,7 +11,7 @@ const CONFIG = {
   GAME: "68GB",
 
   API_HISTORY:
-    "https://api-68-his.doanhtung2010.workers.dev/68gb/md5/his",
+    "https://api-68-his.doanhtung2010.workers.dev/68gb/tx/his",
 
   TIMEOUT: 20000,
   RETRIES: 3,
