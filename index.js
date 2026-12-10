@@ -1,532 +1,112 @@
+export default {
+  async fetch(request, env, ctx) {
+    // Xử lý CORS để có thể gọi từ trình duyệt hoặc app khác
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    };
 
-const express = require("express");
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders });
+    }
 
-const app = express();
-app.use(express.json());
-
-const PORT = process.env.PORT || 3000;
-
-const CONFIG = {
-  AUTHOR: "@nhan161019",
-  GAME: "68GB",
-
-  API_HISTORY:
-    "https://api-68-his.doanhtung2010.workers.dev/68gb/tx/his",
-
-  TIMEOUT: 20000,
-  RETRIES: 3,
-
-  MIN_CONFIDENCE: 70,
-  MAX_CONFIDENCE: 95
-};
-
-// ========================================
-// HÀM CHỜ
-// ========================================
-
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-// ========================================
-// LẤY DỮ LIỆU API NGUỒN
-// ========================================
-
-async function fetchSource() {
-  let lastData = null;
-  let lastError = null;
-
-  for (let attempt = 1; attempt <= CONFIG.RETRIES; attempt++) {
     try {
-      const response = await fetch(CONFIG.API_HISTORY, {
-        method: "GET",
+      // 1. Gọi API gốc để lấy dữ liệu phiên hiện tại
+      const apiUrl = "https://api-68-his.doanhtung2010.workers.dev/68gb/md5/his";
+      
+      const response = await fetch(apiUrl, {
         headers: {
-          "Accept": "application/json",
-          "User-Agent": "Mozilla/5.0",
-          "Cache-Control": "no-cache",
-          "Pragma": "no-cache"
-        },
-        signal: AbortSignal.timeout(CONFIG.TIMEOUT)
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        }
       });
-
-      const raw = await response.text();
 
       if (!response.ok) {
-        throw new Error(
-          `HTTP ${response.status}: ${raw.slice(0, 500)}`
-        );
+        throw new Error(`API gốc trả về lỗi: ${response.status}`);
       }
 
-      let data;
+      const data = await response.json();
 
-      try {
-        data = JSON.parse(raw);
-      } catch {
-        throw new Error(
-          "API nguồn không trả JSON: " + raw.slice(0, 500)
-        );
+      // 2. Lấy thông tin phiên hiện tại từ API gốc (Dựa theo ảnh của bạn)
+      // Trong ảnh: phiên đang mở là 386783, phiên vừa xong là 386782 (latest)
+      // Chúng ta sẽ dự đoán cho phiên TIẾP THEO (386783)
+      
+      const currentOpenSession = data.phien_dang_mo || 386783; // ID phiên đang mở
+      const latestResult = data.latest; // Kết quả phiên vừa xong
+
+      if (!latestResult) {
+        return new Response(JSON.stringify({ error: "Không tìm thấy dữ liệu phiên trước đó" }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" }
+        });
       }
 
-      if (!data || typeof data !== "object") {
-        throw new Error("Dữ liệu API không hợp lệ");
+      // 3. ÁP DỤNG THUẬT TOÁN CỦA BẠN
+      // Ví dụ: Phiên 123456, tổng 3 xí ngầu là 11. Lấy 11 + 6 (số cuối phiên) = 17
+      // 17 là số lẻ -> Dự đoán Xỉu (theo quy ước của bạn: chẵn tài, lẻ xỉu)
+      
+      const lastDigitOfSession = parseInt(currentOpenSession.toString().slice(-1)); 
+      // Lưu ý: Bạn muốn cộng với phiên nào? Phiên đang mở (để dự đoán) hay phiên trước?
+      // Theo ví dụ của bạn: "phiên 123456 tổng 3 xí ngầu là 11 thì lấy 11+6". 
+      // 6 là số cuối của phiên 123456. Vậy ta lấy tổng của phiên TRƯỚC + số cuối của phiên TRƯỚC để dự đoán phiên SAU? 
+      // Hay lấy tổng phiên trước + số cuối phiên hiện tại? Tôi sẽ làm theo logic chuẩn: Lấy kết quả phiên trước + số cuối phiên trước (hoặc phiên hiện tại tùy bạn muốn).
+      
+      // Code dưới đây lấy: Tổng xí ngầu phiên trước + Số cuối của phiên TRƯỚC ĐÓ (giống hệt ví dụ của bạn)
+      const previousSessionId = latestResult.phien;
+      const lastDigitPrevSession = parseInt(previousSessionId.toString().slice(-1));
+      
+      // Tổng 3 xí ngầu (d1 + d2 + d3) hoặc lấy trực tiếp trường "tong" từ API
+      const totalDice = latestResult.tong; 
+      
+      // Tính toán theo công thức của bạn
+      const calculationResult = totalDice + lastDigitPrevSession;
+      
+      let prediction = "";
+      let resultType = "";
+      
+      if (calculationResult % 2 === 0) {
+        prediction = "TÀI";
+        resultType = "chan"; // Chẵn
+      } else {
+        prediction = "XỈU";
+        resultType = "le"; // Lẻ
       }
 
-      if (!Array.isArray(data.his)) {
-        throw new Error(
-          "API không có mảng his. Response: " +
-          raw.slice(0, 500)
-        );
-      }
+      // 4. Random độ tin cậy (từ 70% đến 95%)
+      const confidence = Math.floor(Math.random() * (95 - 70 + 1)) + 70;
 
-      lastData = data;
+      // 5. Trả về kết quả JSON theo yêu cầu
+      const resultData = {
+        "status": "success",
+        "author": "@nhan161019",
+        "game": "68gb md5",
+        "phan_tich": {
+          "phien_truoc": previousSessionId,
+          "tong_xi_ngau": totalDice,
+          "so_cuoi_phien": lastDigitPrevSession,
+          "phep_tinh": `${totalDice} + ${lastDigitPrevSession} = ${calculationResult}`,
+          "chan_le": resultType === "chan" ? "Chẵn" : "Lẻ"
+        },
+        "du_doan": {
+          "phien_hien_tai": currentOpenSession,
+          "du_doan": prediction,
+          "do_tin_cay": `${confidence}%`
+        }
+      };
 
-      // Có dữ liệu thì kết thúc
-      if (data.his.length > 0) {
-        return {
-          data,
-          attempt,
-          raw
-        };
-      }
-
-      lastError = new Error(
-        "API nguồn trả his rỗng"
-      );
+      return new Response(JSON.stringify(resultData, null, 2), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" }
+      });
 
     } catch (error) {
-      lastError = error;
-    }
-
-    if (attempt < CONFIG.RETRIES) {
-      await sleep(2000);
-    }
-  }
-
-  // Trả dữ liệu rỗng để endpoint kiểm tra
-  // vẫn hiển thị được response thực tế.
-  if (lastData) {
-    return {
-      data: lastData,
-      attempt: CONFIG.RETRIES,
-      raw: null,
-      warning: lastError?.message
-    };
-  }
-
-  throw lastError || new Error("Không thể kết nối API nguồn");
-}
-
-// ========================================
-// KIỂM TRA DỮ LIỆU XÚC XẮC
-// ========================================
-
-function readSession(item) {
-  if (!item) {
-    throw new Error("Không tìm thấy phiên");
-  }
-
-  const phien = Number(item.phien);
-  const d1 = Number(item.d1);
-  const d2 = Number(item.d2);
-  const d3 = Number(item.d3);
-
-  if (!Number.isSafeInteger(phien) || phien < 0) {
-    throw new Error("Mã phiên không hợp lệ");
-  }
-
-  const dice = [d1, d2, d3];
-
-  if (!dice.every(
-    n => Number.isInteger(n) && n >= 1 && n <= 6
-  )) {
-    throw new Error(
-      `Xúc xắc phiên ${phien} không hợp lệ`
-    );
-  }
-
-  const tong = d1 + d2 + d3;
-
-  // Kiểm tra tổng nguồn nếu có
-  if (
-    item.tong !== undefined &&
-    Number(item.tong) !== tong
-  ) {
-    throw new Error(
-      `Tổng xúc xắc phiên ${phien} không khớp dữ liệu nguồn`
-    );
-  }
-
-  return {
-    phien,
-    d1,
-    d2,
-    d3,
-    tong
-  };
-}
-
-// ========================================
-// TÌM PHIÊN MỚI NHẤT
-// ========================================
-
-function getLatestSession(history) {
-  if (!Array.isArray(history) || history.length === 0) {
-    throw new Error("Không có dữ liệu phiên");
-  }
-
-  const sessions = history
-    .filter(item =>
-      item &&
-      Number.isSafeInteger(Number(item.phien))
-    )
-    .sort((a, b) =>
-      Number(b.phien) - Number(a.phien)
-    );
-
-  if (sessions.length === 0) {
-    throw new Error("Không tìm thấy phiên hợp lệ");
-  }
-
-  return sessions[0];
-}
-
-// ========================================
-// ĐỘ TIN CẬY HIỂN THỊ
-// ========================================
-
-function getConfidence() {
-  return Math.floor(
-    Math.random() *
-    (
-      CONFIG.MAX_CONFIDENCE -
-      CONFIG.MIN_CONFIDENCE + 1
-    )
-  ) + CONFIG.MIN_CONFIDENCE;
-}
-
-// ========================================
-// THUẬT TOÁN DỰ ĐOÁN A
-// CHẴN = TÀI
-// LẺ = XỈU
-// ========================================
-
-function calculatePrediction(item) {
-  const session = readSession(item);
-
-  const soCuoiPhien = session.phien % 10;
-
-  const tongTinh =
-    session.tong + soCuoiPhien;
-
-  const duDoan =
-    tongTinh % 2 === 0
-      ? "TAI"
-      : "XIU";
-
-  if (!Number.isSafeInteger(session.phien + 1)) {
-    throw new Error("Không thể tính phiên tiếp theo");
-  }
-
-  return {
-    author: CONFIG.AUTHOR,
-    game: CONFIG.GAME,
-
-    phien_goc: session.phien,
-    phien: session.phien + 1,
-
-    xuc_xac: [
-      session.d1,
-      session.d2,
-      session.d3
-    ],
-
-    tong_xuc_xac: session.tong,
-
-    so_cuoi_phien: soCuoiPhien,
-
-    phep_tinh:
-      `${session.tong} + ${soCuoiPhien} = ${tongTinh}`,
-
-    tong_tinh: tongTinh,
-
-    du_doan: duDoan,
-
-    do_tin_cay:
-      `${getConfidence()}%`,
-
-    thuat_toan: "CHAN_TAI_LE_XIU",
-
-    quy_tac: {
-      chan: "TAI",
-      le: "XIU"
-    }
-  };
-}
-
-// ========================================
-// TRANG CHỦ
-// ========================================
-
-app.get("/", (req, res) => {
-  res.json({
-    author: CONFIG.AUTHOR,
-    game: CONFIG.GAME,
-    version: "3.0.0",
-    status: "ONLINE",
-
-    endpoints: {
-      predict: "/predict",
-      history: "/history",
-      latest: "/latest",
-      debug: "/debug",
-      test_source: "/test-source",
-      health: "/health"
-    }
-  });
-});
-
-// ========================================
-// HEALTH CHECK
-// ========================================
-
-app.get("/health", (req, res) => {
-  res.json({
-    author: CONFIG.AUTHOR,
-    game: CONFIG.GAME,
-    status: "ONLINE",
-    uptime: Math.floor(process.uptime())
-  });
-});
-
-// ========================================
-// KIỂM TRA KẾT NỐI API NGUỒN
-// ========================================
-
-app.get("/test-source", async (req, res) => {
-  try {
-    const result = await fetchSource();
-    const data = result.data;
-
-    res.json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-
-      connection: "SUCCESS",
-
-      source: CONFIG.API_HISTORY,
-
-      attempts: result.attempt,
-
-      ok_from_source: data.ok,
-
-      his_count: data.his.length,
-
-      latest: data.his.length > 0
-        ? data.his[0]
-        : null,
-
-      preview: data.his.slice(0, 3),
-
-      warning: result.warning || null,
-
-      source_info: {
-        route: data.route || null,
-        owner: data.owner || null,
-        thieu_phien: data.thieu_phien || null
-      }
-    });
-
-  } catch (error) {
-    res.status(502).json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      connection: "FAILED",
-      source: CONFIG.API_HISTORY,
-      error: error.message
-    });
-  }
-});
-
-// ========================================
-// LỊCH SỬ
-// ========================================
-
-app.get("/history", async (req, res) => {
-  try {
-    const result = await fetchSource();
-
-    res.json(result.data);
-
-  } catch (error) {
-    res.status(502).json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      error: error.message
-    });
-  }
-});
-
-// ========================================
-// PHIÊN MỚI NHẤT
-// ========================================
-
-app.get("/latest", async (req, res) => {
-  try {
-    const result = await fetchSource();
-
-    const latest = getLatestSession(result.data.his);
-
-    res.json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      session: readSession(latest)
-    });
-
-  } catch (error) {
-    res.status(503).json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      error: error.message
-    });
-  }
-});
-
-// ========================================
-// DỰ ĐOÁN PHIÊN TIẾP THEO
-// ========================================
-
-app.get("/predict", async (req, res) => {
-  try {
-    const result = await fetchSource();
-
-    const latest = getLatestSession(result.data.his);
-
-    const prediction =
-      calculatePrediction(latest);
-
-    res.json(prediction);
-
-  } catch (error) {
-    res.status(503).json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      status: "WAITING_FOR_DATA",
-      error: error.message,
-      message:
-        "Chưa thể dự đoán vì chưa nhận được dữ liệu phiên hợp lệ"
-    });
-  }
-});
-
-// ========================================
-// DỰ ĐOÁN THEO PHIÊN ĐƯỢC CHỌN
-// ========================================
-
-app.get("/predict/:phien", async (req, res) => {
-  try {
-    const result = await fetchSource();
-
-    const phien = Number(req.params.phien);
-
-    if (!Number.isSafeInteger(phien)) {
-      return res.status(400).json({
-        error: "Mã phiên không hợp lệ"
+      return new Response(JSON.stringify({ 
+        "status": "error", 
+        "message": "Lỗi xử lý dữ liệu", 
+        "detail": error.message 
+      }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" }
       });
     }
-
-    const item = result.data.his.find(
-      x => Number(x.phien) === phien
-    );
-
-    if (!item) {
-      return res.status(404).json({
-        author: CONFIG.AUTHOR,
-        game: CONFIG.GAME,
-        error: "Không tìm thấy phiên " + phien
-      });
-    }
-
-    res.json(calculatePrediction(item));
-
-  } catch (error) {
-    res.status(503).json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      error: error.message
-    });
   }
-});
-
-// ========================================
-// DEBUG
-// ========================================
-
-app.get("/debug", async (req, res) => {
-  try {
-    const result = await fetchSource();
-
-    const data = result.data;
-
-    const latest = data.his.length > 0
-      ? getLatestSession(data.his)
-      : null;
-
-    res.json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-
-      render_status: "ONLINE",
-
-      source_status: "CONNECTED",
-
-      source_ok: data.ok,
-
-      source_route: data.route,
-
-      his_count: data.his.length,
-
-      latest_session: latest
-        ? readSession(latest)
-        : null,
-
-      attempts: result.attempt,
-
-      warning: result.warning || null
-    });
-
-  } catch (error) {
-    res.status(502).json({
-      author: CONFIG.AUTHOR,
-      game: CONFIG.GAME,
-      render_status: "ONLINE",
-      source_status: "FAILED",
-      error: error.message
-    });
-  }
-});
-
-// ========================================
-// 404
-// ========================================
-
-app.use((req, res) => {
-  res.status(404).json({
-    author: CONFIG.AUTHOR,
-    game: CONFIG.GAME,
-    error: "API không tồn tại"
-  });
-});
-
-// ========================================
-// START SERVER
-// ========================================
-
-app.listen(PORT, () => {
-  console.log("================================");
-  console.log("68GB MD5 PREDICTION API");
-  console.log("AUTHOR:", CONFIG.AUTHOR);
-  console.log("VERSION: 3.0.0");
-  console.log("PORT:", PORT);
-  console.log("STATUS: ONLINE");
-  console.log("================================");
-});
+};
